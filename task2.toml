@@ -1,0 +1,78 @@
+# SAUVC 2027 Task 2 (Target Acquisition): same vehicle config as config.toml
+# but deeper limits (drums are on the pool floor) plus [dropper] and [task2].
+# Only [task2] / [dropper] numbers are new; the PIDs are the ones you tuned
+# for the qualification run, they carry over.
+
+[link]
+# same pixhawk serial as the qualification run, chnge if u use a stable /dev/serial/by-id path
+url = "/dev/ttyACM0"
+baud = 115200
+pressure_msg = "auto"
+source_system = 255
+source_component = 191
+
+[depth]
+source = "i2c"
+i2c_bus = 1
+bar30_model = "auto"
+mode = "companion"
+water_density = 997.0          # chnge to ~1025 if u ever run in sea water
+target_m = 1.2                 # not used by task2 legs directly, kept for validate
+descent_rate_mps = 0.15        # chnge lower (0.1) if the deeper dive overshoots
+tolerance_m = 0.07
+settle_s = 2.0
+kp = 1.6
+ki = 0.25
+kd = 0.9
+i_limit = 0.3
+max_out = 0.6
+hover_bias = 0.0               # chnge: same value u tuned in the pool
+
+[heading]
+mode = "companion"
+kp = 0.012
+ki = 0.003
+kd = 0.004
+rate_ff = 0.015
+i_limit = 0.15
+max_out = 0.5
+tolerance_deg = 5.0
+
+[safety]
+kill_file = "/tmp/auv_kill"
+sensor_timeout_s = 1.0
+heartbeat_timeout_s = 3.0
+max_depth_m = 1.9              # chnge: ur pool floor depth minus ~0.1, touching bottom = -5 pts
+max_tilt_deg = 45.0
+arm_timeout_s = 5.0
+loop_hz = 20.0
+
+[dropper]
+# ball dropper actuator. "mavlink" = servo on a spare pixhawk aux output,
+# "gpio" = solenoid/mosfet on a pi pin, "none" = dry run (only logs)
+type = "mavlink"               # chnge to watever u actually built
+output = 11                    # chnge: aux output num the servo is on (SERVO11_FUNCTION = 0)
+pwm_hold = 1500                # chnge: servo position holding the ball
+pwm_release = 1900             # chnge: servo position that drops it
+return_servo = true
+gpio_pin = 17                  # chnge: bcm pin if type = "gpio"
+
+[task2]
+# all dead reckon, no camera yet. measure the leg distances in the pool:
+# leg1 = start line -> thru the nav gate area (~12 m out), leg2 = gate -> over the drum.
+# the drums sit on a green mat 8 m x 2 m, one blue drum (30 pts), one red with the
+# pinger (50), other reds (10). only the FIRST ball counts.
+transit_depth_m = 1.2          # chnge: depth thru the nav gate zone (gate is on the floor)
+drop_depth_m = 1.6             # chnge: depth hovering over the drums
+descend_timeout_s = 40.0
+descend2_timeout_s = 40.0
+leg1_s = 14.0                  # chnge: fwd time to cover the gate run
+leg1_power = 0.5
+leg2_s = 20.0                  # chnge: fwd time from gate to the drum spot
+leg2_power = 0.5
+settle_s = 4.0                 # hover b4 drop so depth hold locks on
+drop_settle_s = 2.0            # stay still after release so the ball sinks in
+retreat_s = 6.0                # back out of the mat (task 3 needs the zone cleared)
+retreat_power = -0.4           # negative = backwards
+retreat_depth_m = 0.8          # come up a bit while backing out
+mission_timeout_s = 150.0

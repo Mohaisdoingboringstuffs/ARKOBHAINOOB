@@ -1,0 +1,382 @@
+# BengalSub: SAUVC 2027 AUV software
+
+Software for the BengalSub AUV. One **Raspberry Pi 4** runs everything:
+
+* It reads the Blue Robotics **Bar30** depth sensor on its own I2C pins and
+  holds depth with a PID.
+* It holds heading ("straightening") with a PID on the **Pixhawk's heading**.
+* It talks MAVLink over **USB** to a Pixhawk 6X running **ArduSub**
+  (Vectored6DOF frame, STABILIZE mode) and sends only `MANUAL_CONTROL`
+  movement commands.
+
+Right now it runs the qualification / video run:
+
+    surface -> descend to 0.45 m -> 15 s forward -> stop -> 180 deg clockwise turn -> 15 s forward -> stop -> disarm (floats up)
+
+## How control is split
+
+| Axis | Who holds it | Sensor | Command to ArduSub |
+|---|---|---|---|
+| Depth | PID on the Pi, 20 Hz | Bar30 on the Pi's I2C (about 45 Hz) | `MANUAL_CONTROL` z |
+| Heading | PID on the Pi, 20 Hz | Pixhawk `ATTITUDE` yaw | `MANUAL_CONTROL` r |
+| Roll / pitch | ArduSub STABILIZE keeps the vehicle level | Pixhawk IMU | none |
+| Forward / lateral | open loop | none | `MANUAL_CONTROL` x / y |
+
+**Depth:** depth = (P - P_surface) / (rho * g). P_surface is averaged for 3 s
+right before the run, while the vehicle floats at the surface. The setpoint
+ramps down at `descent_rate_mps`, so the vehicle eases to depth instead of
+diving at full thrust. D acts on the measured depth rate. `hover_bias` is a
+constant push down to cancel positive buoyancy; set it to roughly the average
+`vert` in the telemetry once tuned.
+
+**Heading straightening:** at arming the current Pixhawk heading is locked and
+held on both legs, so the vehicle drives straight even if one thruster is
+stronger or the water pushes it. For the turn, the heading setpoint sweeps
+180 deg clockwise at `turn_rate_dps`, with `rate_ff` feeding the turn rate
+forward. The sweep waits if the vehicle falls more than 45 deg behind, so the
+turn can never flip direction.
+
+The Bar30 driver (`auv/bar30.py`) reads the sensor in a background thread, so
+the control loop never waits on I2C. If readings stop for more than 1 s, the
+run aborts.
+
+### Other modes (not used now)
+`config.toml` can also use a Bar30 wired to the Pixhawk (`depth.source =
+"mavlink"`), and ArduSub's own ALT_HOLD for depth and heading (`mode =
+"autopilot"`). Those paths stay tested in case the wiring changes. The rest of
+this README assumes the default: Bar30 on the Pi, PIDs on the Pi.
+
+## Code layout
+
+```
+run_mission.py      operator flow: connect, zero depth, show plan, wait for "GO", run loop
+run_task2.py        operator flow for Task 2 (Target Acquisition), uses task2.toml
+auv/bar30.py        Bar30 (MS5837-30BA) I2C driver + background reader thread
+auv/vehicle.py      MAVLink link: heartbeat, MANUAL_CONTROL, ATTITUDE in, arm/disarm, mode
+auv/control.py      depth PID with ramped setpoint, heading PID with directed turn sweep
+auv/mission.py      qualification state machine, safety checks, CSV telemetry, run_loop() (always disarms on exit)
+auv/task2.py        Task 2 state machine: dive -> legs to a drum -> hover -> DROP -> back out
+auv/dropper.py      ball dropper: pixhawk aux servo (MAVLink), pi GPIO, or dry run
+auv/sim.py          crude simulated vehicle for offline testing
+auv/config.py       loads config.toml / task2.toml, rejects typos and unsafe combinations
+config.toml         every number for the qualification run
+task2.toml          task2 legs + dropper + deeper safety limits (drums are on the pool floor)
+tools/check_link.py        bench check of the Pixhawk link, never arms
+tools/check_bar30.py       bench check of the Bar30 on I2C, no Pixhawk needed
+tools/set_pixhawk_params.py  sets/reads ArduSub parameters (--get NAME, --set NAME=VALUE --apply)
+tools/motor_test.py        spins ONE thruster disarmed, like QGC's motor test
+tools/bench_test.py        single-axis tests: heading hold or depth hold alone (auv/bench.py)
+ground_station/     ssh gui for the laptop: buttons for everything, no typing (see below)
+tests/              offline tests (simulator, Bar30 driver, fake-ArduSub MAVLink loopback, task2)
+```
+
+Plain pymavlink in one 20 Hz loop, no ROS. Each part maps 1:1 onto a ROS 2 node
+later (sensor, depth, heading, mission) if vision needs it for the finals.
+
+## One-time setup
+
+### Bar30 -> Raspberry Pi
+| Bar30 wire | Pi header pin |
+|---|---|
+| red (+V) | pin 1 (3.3 V) |
+| black (GND) | pin 6 (GND) |
+| white (SDA) | pin 3 (GPIO2 / SDA1) |
+| green (SCL) | pin 5 (GPIO3 / SCL1) |
+
+I2C: on Ubuntu it is on by default (`dtparam=i2c_arm=on` in
+`/boot/firmware/config.txt`). On Raspberry Pi OS, turn it on with
+`sudo raspi-config` > Interface Options > I2C. Reboot, then check that `sudo apt install -y i2c-tools && i2cdetect -y 1` shows **76**.
+
+### Pixhawk 6X (QGroundControl)
+1. Flash the current stable **ArduSub**. Set the frame to **Vectored6DOF**.
+2. **Thrusters on outputs 3-10** (outputs 1-2 unused), see below.
+3. Calibrate the accelerometers and compass.
+4. Set the control parameters. They let the Pi's PIDs reach the thrusters at
+   full scale:
+
+| Parameter | Value | Why |
+|---|---|---|
+| `JS_GAIN_DEFAULT` | 1.0 | ArduSub multiplies every MANUAL_CONTROL axis by this (default 0.5) |
+| `RC3_DZ`, `RC4_DZ`, `RC5_DZ`, `RC6_DZ` | 0 | dead zones on throttle / yaw / forward / lateral (default 30-40 us) would swallow small PID corrections |
+| `SYSID_MYGCS` | 255 | ArduSub only takes MANUAL_CONTROL from this system id; we send as 255 (newest firmware calls it `MAV_GCS_SYSID`) |
+
+   `python3 tools/set_pixhawk_params.py --apply` sets these and the thruster
+   outputs in one go, then reads each one back. Reboot the Pixhawk afterwards.
+5. Keep ArduSub's pilot-input failsafe (`FS_PILOT_INPUT`) enabled. If the Pi
+   program dies, MANUAL_CONTROL stops and ArduSub goes neutral.
+6. Heading: compasses near thrusters and batteries are often poor. If the
+   heading jumps when the thrusters spin, try the run with the compass disabled.
+   Gyro-only yaw drifts very little over one minute.
+
+### Thruster outputs 3-10
+ArduSub puts Motor 1-8 on outputs 1-8 by default. We leave outputs 1-2 free,
+so thruster N (its number in ArduSub's Vectored6DOF frame diagram) plugs into
+output N+2. On the Pixhawk 6X, outputs 1-8 are the **MAIN** pins and 9-16 the
+**AUX** pins, so thrusters 7 and 8 go on **AUX 1 and AUX 2**.
+
+| Parameter | Value | Meaning |
+|---|---|---|
+| `SERVO1_FUNCTION` | 0 | disabled |
+| `SERVO2_FUNCTION` | 0 | disabled |
+| `SERVO3_FUNCTION` | 33 | Motor1 (MAIN 3) |
+| `SERVO4_FUNCTION` | 34 | Motor2 (MAIN 4) |
+| `SERVO5_FUNCTION` | 35 | Motor3 (MAIN 5) |
+| `SERVO6_FUNCTION` | 36 | Motor4 (MAIN 6) |
+| `SERVO7_FUNCTION` | 37 | Motor5 (MAIN 7) |
+| `SERVO8_FUNCTION` | 38 | Motor6 (MAIN 8) |
+| `SERVO9_FUNCTION` | 39 | Motor7 (AUX 1) |
+| `SERVO10_FUNCTION` | 40 | Motor8 (AUX 2) |
+| `SERVO3..10_MIN / _MAX / _TRIM` | 1100 / 1900 / 1500 | Blue Robotics ESC range |
+
+Set them in QGC (Vehicle Setup > Parameters, search `SERVO`) or from the
+onboard computer, with the vehicle disarmed:
+
+```bash
+python3 tools/set_pixhawk_params.py            # shows current vs wanted, writes nothing
+python3 tools/set_pixhawk_params.py --apply    # writes them (and the control params) and reads each back
+```
+
+Then **reboot the Pixhawk** and, with the vehicle in water, run QGC's motor test
+for each motor. Check two things: the right thruster spins, and it pushes the
+way the frame diagram shows. If one pushes the wrong way, flip it with
+`MOT_n_DIRECTION = -1` (n = motor number, not output number) instead of
+rewiring.
+
+Do not set `SERVO1/2_FUNCTION` to a motor later, or that motor will be driven
+from two pins.
+
+### Raspberry Pi
+Ubuntu 22.04 / 24.04 for Raspberry Pi, or Raspberry Pi OS. Any Python from 3.8 works.
+
+```bash
+sudo apt install -y git python3-venv python3-pip tmux i2c-tools
+sudo usermod -aG dialout $USER          # serial port access
+getent group i2c && sudo usermod -aG i2c $USER   # I2C access (if the group exists)
+# log out and back in (or reboot) so the groups apply
+
+# Ubuntu only: ModemManager grabs /dev/ttyACM* and garbles MAVLink
+sudo systemctl disable --now ModemManager
+
+git clone https://github.com/arkoacharya/BengalSub_SAUVC.git ~/BengalSub_SAUVC
+cd ~/BengalSub_SAUVC
+python3 -m venv .venv && . .venv/bin/activate
+pip install -U pip && pip install -r requirements.txt
+
+python3 -m unittest discover -s tests -v    # offline tests, no hardware needed
+python3 tests/mavlink_loopback.py           # MAVLink code vs a fake ArduSub
+python3 run_mission.py --sim                # whole mission in the simulator
+```
+
+To update later: `cd ~/BengalSub_SAUVC && git pull`. If you changed
+`config.toml` on the Pi, commit it or `git stash` it before pulling.
+
+Connect the Pixhawk by USB. It shows up as `/dev/ttyACM0`. A name that never
+changes is in `ls /dev/serial/by-id/`; put it in `config.toml` -> `[link] url`.
+
+### Bench checks (nothing arms)
+```bash
+python3 tools/check_bar30.py              # Bar30 pressure / temperature / depth; dip it and watch depth
+python3 tools/check_link.py               # Pixhawk: mode, heading, roll/pitch
+python3 tools/set_pixhawk_params.py       # shows which parameters still need changing
+```
+Rotate the vehicle by hand: the heading should follow (clockwise = increasing).
+
+## Single-axis tests (do these before the full run)
+
+Check and tune one controller at a time. Both tests use the gains in
+`config.toml`, so what you tune here is what the mission uses. Both have the
+same safety as the mission: GO, then countdown, then kill file / Ctrl-C /
+kill switch, plus a hard timeout. Each run writes a CSV to `logs/`.
+
+**Heading straightening:**
+```bash
+python3 tools/bench_test.py heading                 # forward 0.2, vertical neutral, 60 s
+python3 tools/bench_test.py heading --power 0       # hold heading in place
+python3 tools/bench_test.py heading --mode MANUAL   # vertical thrusters fully off
+```
+At arming it locks the current heading and drives slowly forward. Push the
+bow sideways: it should turn back and settle within a few degrees. The terminal
+shows heading, locked heading, error and yaw command twice a second.
+* In STABILIZE (the default, same as the mission) the vertical thrusters only
+  make ArduSub's small levelling corrections.
+* In MANUAL they stay off. Yaw behaves a little differently there (direct
+  thrust instead of a rate command), so do the final tuning in STABILIZE.
+* If it turns the wrong way, or oscillates, lower `[heading] kp` or add `kd`.
+
+**Depth hold:**
+```bash
+python3 tools/bench_test.py depth --depth 0.3       # hold 0.3 m, vertical thrusters only, 60 s
+```
+Zero the depth at the surface (Enter), then type GO. It eases down to the
+target and holds it with no forward and no yaw command. Push it deeper or lift
+it: it should come back. It aborts if the depth passes `safety.max_depth_m`
+(1.0 m) or the Bar30 stops reading.
+* Raise `[depth] kp` until it bobs, back off about 40 %, add `kd`, then a
+  little `ki`. Set `hover_bias` to the average `vert` once it holds.
+
+Add `--sim` to either test to try it in the simulator first.
+
+## Running in the pool
+
+The vehicle has no tether during the run, so your SSH session will drop. Run
+inside `tmux` so the program keeps going:
+
+```bash
+ssh <user>@<onboard-computer>
+cd ~/BengalSub_SAUVC && . .venv/bin/activate
+tmux new -s run
+python3 run_mission.py
+#  -> vehicle floating at the surface: press Enter (zeros depth)
+#  -> check the plan it prints (mode STABILIZE, Bar30 via i2c, depth/heading by companion), type GO
+#  -> 10 s countdown: disconnect, hold the vehicle against the start wall, let go
+# Ctrl-b d detaches; `tmux attach -t run` re-attaches after you reconnect.
+```
+
+Each run writes `logs/run_<time>.log` and `logs/run_<time>.csv` at 20 Hz:
+depth, depth setpoint, raw Bar30 depth, heading, heading setpoint, commands and
+mode. Open the CSV in a spreadsheet to tune.
+
+### Suggested first pool session
+1. Shorten the legs (`forward1_s = forward2_s = 3`, `forward_power = 0.3`).
+   Check the depth hold alone first, then that the heading stays locked.
+2. Depth tuning (`[depth]` in `config.toml`): raise `kp` until it oscillates,
+   back off about 40 %, add `kd` to damp, then a little `ki`. Set `hover_bias`.
+3. Heading: same procedure with `[heading]`. Then tune `rate_ff` until the turn
+   tracks the sweep without lagging, or lower `turn_rate_dps`.
+4. Measure how far the vehicle goes in 15 s at your `forward_power`. The gate
+   is about 10 m out: the first leg must take the vehicle fully through it, and
+   the turn must not hit the gate or the far wall.
+
+## Task 2: Target Acquisition (run_task2.py)
+
+Rulebook (SAUVC 2027): a green mat (8 m x 2 m) with four 60 cm drums — one
+blue (30 pts), three red (10), one random red carries the 45 kHz pinger (50).
+Drop ONE ball into a drum; only the first ball counts. This vehicle has no
+camera or hydrophone yet, so the run is **dead reckoned**: timed legs from the
+start line to a drum position you measure in the pool, hover, release, back
+out of the zone (backing out matters — Task 3 only scores if the zone was
+fully cleared first).
+
+    COUNTDOWN -> ARM -> DESCEND -> LEG1 -> DESCEND2 -> LEG2 -> SETTLE -> DROP -> RETREAT -> DONE
+
+* `LEG1` drives out at `transit_depth_m` (the navigation gate is on the pool
+  floor, ~12 m out — pass through it on this leg).
+* `DESCEND2` raises the target to `drop_depth_m` (skipped automatically in a
+  shallow pool where the two depths are equal).
+* `SETTLE` hovers over the drop point; `DROP` fires the dropper once, then
+  `RETREAT` backs out shallower.
+* Heading is locked at arming and held the whole run, same as qualification.
+
+The dropper is `[dropper]` in `task2.toml`:
+
+* `type = "mavlink"`: a hobby servo on a spare Pixhawk aux output, fired with
+  MAV_CMD_DO_SET_SERVO. The output's `SERVOn_FUNCTION` must be 0 (disabled)
+  or ArduSub will fight it — `python3 tools/set_pixhawk_params.py --set
+  SERVO11_FUNCTION=0 --apply` (output 11 = AUX 3 by default).
+* `type = "gpio"`: a solenoid / mosfet on a Pi BCM pin (gpiozero if installed,
+  plain sysfs otherwise).
+* `type = "none"`: dry run, only logs.
+
+Tune `leg1_s`, `leg2_s` and the depths in the pool exactly like the
+qualification legs. Try it first with `python3 run_task2.py --sim` (dropper
+only logs). Safety is the same as the qualification run (kill file, Ctrl-C,
+auto-aborts, mission timeout) but `max_depth_m` is deeper in `task2.toml`
+because the drums sit on the floor — set it to your pool's floor depth minus
+~0.1 m; touching the bottom is -5 pts and 10 s of contact aborts the attempt.
+
+When a camera or hydrophone gets added later, the drop point can become a
+detected drum position instead of a timed leg — `SETTLE`/`DROP` already only
+actuate once, so nothing else needs to change for the "first ball counts" rule.
+
+## Ground station (laptop gui, no typing)
+
+`ground_station/ground_station.py` — one window, ssh in, buttons do the
+commands. Needs `pip install paramiko` on the laptop (tkinter ships with
+python). Every button prints the command it runs and its output in the
+console at the bottom.
+
+```bash
+cd ground_station
+pip install -r requirements.txt
+python3 ground_station.py        # or: python3 fake_pi.py to try it with no pi
+```
+
+Set host / port / user / password at the top (or a key file in settings) and
+hit Connect. The **remote dir** field is the repo path on the pi — every
+button does `cd` there first. Settings persist to
+`ground_station/ground_station_settings.json`; passwords never touch disk.
+
+What each tab does:
+
+* **run / buttons** — start the qualification or task2 run inside `tmux`
+  (survives the ssh drop when the vehicle swims away), then press
+  ENTER (zero depth), send GO, watch the log streaming, ABORT (kill file),
+  Ctrl-C, kill tmux, pull the newest log + csv back to the laptop, reboot /
+  shutdown the pi. Quick buttons (status, check link, check bar30, pixhawk
+  params, tail logs, ip) are editable as JSON in the settings tab, so you can
+  add your own buttons without touching code. There is also a free-text
+  command box for anything else.
+* **files** — push / pull / edit / delete any file on the pi (paths are set
+  in the fields), and "push WHOLE repo dir" uploads a full folder from the
+  laptop (skips .git / .venv / logs / __pycache__). Editing a file opens it
+  in a window; saving writes it back with a `.bak` backup first.
+* **run file values** — loads `config.toml` or `task2.toml` from the pi and
+  shows every value as an editable box. Save writes only the lines you
+  changed, keeps the comments, and refuses invalid values. This is how you
+  change depth target, powers, gains, leg times etc. from the ground station
+  without ssh-ing in.
+* **thrusters / pixhawk** — per motor: flip direction (`MOT_n_DIRECTION`
+  cw/ccw), spin test at 15 % for 3 s (disarmed only, vehicle in water), and
+  set the output trim (SERVO(n+2)_TRIM). Plus the standard parameter batch
+  (thruster outputs on 3-10, JS_GAIN_DEFAULT, RC dead zones) and a
+  get/set box for any single parameter.
+* **wifi** — scan networks, pick one, enter the password, connect. Switching
+  wifi drops your ssh on purpose (the switch runs detached on the pi, so it
+  survives); reconnect ~15 s later with the Connect button. If it needs root,
+  set the sudo password in settings first.
+* **settings** — python on the pi (`.venv/bin/python3` by default), pixhawk
+  url, wifi interface, sudo password, and the quick-buttons JSON.
+
+Try it without a pi: `python3 fake_pi.py` starts a fake pi on 127.0.0.1:2222
+(user pi, password demo) with a real shell + sftp, so every button works
+except the hardware ones.
+
+## Safety
+
+* **Never arms on its own.** Press Enter to zero depth, then type `GO`
+  exactly. A `start_delay_s` countdown (10 s) follows with the thrusters disarmed.
+* **Kill paths** (any one stops thrust and force-disarms):
+  1. The physical kill switch (required by the rules; the real safety device).
+  2. `Ctrl-C` in the terminal, or `kill <pid>` (SIGTERM).
+  3. `touch /tmp/auv_kill` from any shell. The program refuses to start while this file exists.
+* **Automatic aborts:** mission timeout (100 s from arming), Pixhawk heartbeat
+  lost (3 s), depth or attitude data older than 1 s, depth beyond 1.0 m (the
+  gate's bottom bar), roll or pitch beyond 45 deg, depth not reached within 25 s,
+  the autopilot disarming (kill switch or failsafe), mode change or arming refused,
+  any exception.
+* On abort and at the end: neutral thrust, then force-disarm (sent 3 times). The
+  vehicle **must be positively buoyant** so it floats up when disarmed.
+
+## Things still guessed (check them in the pool)
+* `forward_power`, `turn_rate_dps`, `hover_bias` and every PID gain are
+  simulator values only.
+* Depth: target 0.45 m (hull centre), abort at 1.0 m. If your hull is tall,
+  change both in `config.toml`.
+* `turn_direction = "cw"` follows the video rule. The qualification run itself
+  only needs a U-turn.
+
+## What changed in this version
+
+* `run_mission.py` (and `run_task2.py`) no longer dump raw tracebacks: a bad
+  config file, a missing Bar30, a lost Pixhawk cable or Ctrl-C at the GO
+  prompt all exit with one clear line, and the log file handle is closed on
+  exit.
+* `tools/set_pixhawk_params.py` can now read/write single parameters:
+  `--get NAME`, `--set NAME=VALUE [--apply]` (repeatable). The old batch
+  behaviour is unchanged.
+* New `tools/motor_test.py` — spins one thruster disarmed, same as QGC's
+  motor test, for the ground station's spin buttons.
+* Task 2 is new: `run_task2.py`, `auv/task2.py`, `auv/dropper.py`,
+  `task2.toml` + `tests/test_task2.py` (13 tests).
+* Ground station is new: `ground_station/` (gui + fake pi to test against).
+* Offline tests: 44 in total, `python3 -m unittest discover -s tests -v`.
