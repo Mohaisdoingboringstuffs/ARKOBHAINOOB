@@ -7,19 +7,20 @@ on:
 
 jobs:
   test:
-    # ubuntu-24.04+ images cannot install python 3.9 via setup-python any
-    # more (the audit caught this job failing before its tests ran), so the
-    # 3.9 job is pinned to the last image that carries it; the rest stay on
-    # the current ubuntu image.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.9", "3.10", "3.11", "3.12"]
-        os: ["ubuntu-latest"]
         include:
+          # Keep Python 3.9 on Ubuntu 22.04; run the other versions on latest.
           - python: "3.9"
-            os: "ubuntu-22.04"
+            os: ubuntu-22.04
+          - python: "3.10"
+            os: ubuntu-latest
+          - python: "3.11"
+            os: ubuntu-latest
+          - python: "3.12"
+            os: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
