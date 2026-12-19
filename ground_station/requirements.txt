@@ -1,0 +1,2 @@
+paramiko>=3.4
+aiohttp>=3.9

@@ -1,0 +1,62 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    # ubuntu-24.04+ images cannot install python 3.9 via setup-python any
+    # more (the audit caught this job failing before its tests ran), so the
+    # 3.9 job is pinned to the last image that carries it; the rest stay on
+    # the current ubuntu image.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.10", "3.11", "3.12"]
+        os: ["ubuntu-latest"]
+        include:
+          - python: "3.9"
+            os: "ubuntu-22.04"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: install requirements
+        run: |
+          pip install -r requirements.txt
+          pip install -r ground_station/requirements.txt
+      - name: unit tests (no hardware needed)
+        run: python -m unittest discover -s tests -v
+      - name: mavlink loopback (code vs a fake ArduSub)
+        run: python tests/mavlink_loopback.py
+      - name: compile every module
+        run: |
+          python -m compileall -q auv tools tests run_mission.py run_task2.py run_task3.py run_task4.py run_all.py backup_run_mission.py backup_run_task2.py backup_run_task3.py backup_run_task4.py
+          python -m py_compile ground_station/ground_station.py ground_station/fake_pi.py ground_station/web_station.py ground_station/station_core.py
+      - name: preflight (software part)
+        run: python tools/preflight.py
+
+  sim-missions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: qualification run in the simulator
+        run: python run_mission.py --sim
+      - name: task 2 run in the simulator
+        run: python run_task2.py --sim
+      - name: task 3 run in the simulator
+        run: python run_task3.py --sim
+      - name: task 4 rehearsal in the simulator
+        run: python run_task4.py --sim
+      - name: full unattended day (all tasks) in the simulator
+        run: python run_all.py --sim
+      - name: log analysis works on the fresh telemetry
+        run: python tools/plot_log.py --summary

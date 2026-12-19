@@ -1,0 +1,1003 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BengalSub web ground station</title>
+<style>
+:root{
+  --bg:#0b1220; --panel:#101a2c; --panel2:#0d1526; --line:#22304c; --line2:#31446b;
+  --text:#dbe6f4; --dim:#8aa0bf; --acc:#38bdf8; --ok:#34d399; --warn:#f59e0b; --err:#f87171;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
+  font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{padding-bottom:230px}                       /* room for the console */
+
+/* ---------- header / connection ---------- */
+header{position:sticky;top:0;z-index:20;background:linear-gradient(#0e1728,#0b1220);
+  border-bottom:1px solid var(--line);padding:10px 14px;display:flex;flex-wrap:wrap;
+  gap:8px 14px;align-items:center}
+.brand{font-weight:700;font-size:clamp(1rem,1.2vw+0.6rem,1.25rem);letter-spacing:.3px}
+.brand small{color:var(--dim);font-weight:400;margin-left:6px}
+.conn{display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex:1;min-width:260px}
+.conn label{color:var(--dim);font-size:12px}
+input,textarea,select{background:var(--panel2);border:1px solid var(--line);
+  color:var(--text);border-radius:7px;padding:7px 9px;font:inherit;outline:none}
+input:focus,textarea:focus{border-color:var(--acc)}
+.conn input{width:120px}
+input.narrow{width:70px}
+.conn input.narrow{width:64px}
+.conn input[type=password]{width:110px}
+.dot{width:13px;height:13px;border-radius:50%;background:#b00;display:inline-block;
+  flex:none;box-shadow:0 0 0 3px #b0022;transition:background .2s}
+.dot.on{background:var(--ok);box-shadow:0 0 0 3px #34d39933}
+.dot.wait{background:var(--warn);box-shadow:0 0 0 3px #f59e0b33}
+.remotedir{display:flex;gap:6px;align-items:center;min-width:240px;flex:2}
+.remotedir input{flex:1;min-width:160px;font-family:var(--mono);font-size:12px}
+
+/* ---------- buttons ---------- */
+button{background:#16233b;border:1px solid var(--line2);color:var(--text);
+  border-radius:7px;padding:7px 12px;font:inherit;cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--acc);color:#fff}
+button:active{transform:translateY(1px)}
+button.primary{background:#0e3a5c;border-color:#155e8f}
+button.good{background:#0d3328;border-color:#1d6b52}
+button.warn{background:#3a2a0d;border-color:#7c5a1a}
+button.danger{background:#3b1414;border-color:#8f2727}
+button.small{padding:4px 9px;font-size:12px}
+button:disabled{opacity:.45;cursor:not-allowed}
+
+/* ---------- tabs ---------- */
+nav{position:sticky;top:0;z-index:15;background:var(--bg);display:flex;gap:4px;
+  padding:8px 14px 0;overflow-x:auto;scrollbar-width:thin;border-bottom:1px solid var(--line)}
+nav button{background:none;border:none;border-bottom:2px solid transparent;
+  border-radius:7px 7px 0 0;color:var(--dim);padding:8px 13px}
+nav button.active{color:var(--acc);border-bottom-color:var(--acc)}
+main{padding:14px;max-width:1500px;margin:0 auto}
+.tab{display:none}
+.tab.active{display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:13px 14px}
+.card h3{margin:0 0 9px;font-size:13px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim)}
+.card h3 .hint{float:right;text-transform:none;letter-spacing:0;font-weight:400;font-size:11px}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
+.row input{flex:1;min-width:120px}
+.note{color:var(--dim);font-size:12px;margin:6px 0 0}
+
+/* ---------- values / tables ---------- */
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px}
+.kv .cell{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+.kv .k{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.6px}
+.kv .v{font-family:var(--mono);font-size:15px;word-break:break-all}
+.chip{display:inline-block;padding:3px 12px;border-radius:999px;font-family:var(--mono);
+  font-weight:700;font-size:14px;background:var(--panel2);border:1px solid var(--line2)}
+.chip.abort{background:#3b1414;border-color:#8f2727;color:var(--err)}
+.chip.run{background:#0d3328;border-color:#1d6b52;color:var(--ok)}
+.armed{color:var(--warn);font-weight:700}
+.tblwrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{text-align:left;padding:6px 9px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--dim);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.5px}
+tr.sel td{background:#12314a}
+tr.click{cursor:pointer}
+tr.click:hover td{background:#122236}
+
+/* ---------- graphs ---------- */
+.graphs{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+.gbox{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px}
+.gbox .gt{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.6px;margin-bottom:4px}
+canvas{width:100%;display:block}
+.gbox canvas{height:150px}
+
+/* ---------- state log ---------- */
+#statelog{height:130px;overflow-y:auto;background:var(--panel2);border:1px solid var(--line);
+  border-radius:8px;padding:6px 10px;font-family:var(--mono);font-size:12px;color:var(--dim)}
+#statelog .ab{color:var(--err);font-weight:700}
+
+/* ---------- config rows ---------- */
+#cfgrows{max-height:420px;overflow:auto}
+.cfgrow{display:flex;gap:8px;align-items:center;padding:3px 0}
+.cfgrow label{width:min(42%,300px);color:var(--dim);font-family:var(--mono);font-size:12px;flex:none;
+  overflow:hidden;text-overflow:ellipsis}
+.cfgrow input{flex:1;min-width:90px;font-family:var(--mono)}
+.cfgrow.changed input{border-color:var(--warn)}
+
+/* ---------- console ---------- */
+#consolewrap{position:fixed;left:0;right:0;bottom:0;z-index:30;background:#080d18;
+  border-top:1px solid var(--line2)}
+#consolebar{display:flex;gap:10px;align-items:center;padding:5px 12px;color:var(--dim);font-size:12px}
+#consolebar .grow{flex:1}
+#console{height:170px;overflow-y:auto;margin:0;padding:2px 12px 8px;font-family:var(--mono);
+  font-size:12px;line-height:1.45;white-space:pre-wrap;word-break:break-word}
+#console .cmd{color:#6cb6ff}
+#console .err{color:var(--err)}
+#console .watch{color:var(--ok)}
+#console .info{color:#b9c7dc}
+
+/* ---------- small screens ---------- */
+@media (max-width:640px){
+  body{padding-bottom:200px}
+  header{padding:8px 10px}
+  .conn input{width:100%;flex:1}
+  .conn{width:100%}
+  .conn button{flex:none}
+  .remotedir{width:100%}
+  main{padding:10px}
+  .grid{grid-template-columns:1fr}
+  #console{height:130px}
+  .card h3 .hint{float:none;display:block}
+}
+</style>
+<script src="auth.js"></script>
+</head>
+<body>
+
+<header>
+  <div class="brand">BengalSub<small>web ground station</small></div>
+  <form class="conn" id="connform" onsubmit="return doConnect(event)">
+    <label>host</label><input id="host" autocomplete="off">
+    <label>port</label><input id="port" class="narrow" inputmode="numeric">
+    <label>user</label><input id="user" autocomplete="off" style="width:80px">
+    <label>password</label><input id="pass" type="password">
+    <button class="primary" id="bconn" type="submit">Connect</button>
+    <button type="button" onclick="doDisconnect()">Disconnect</button>
+    <span class="dot" id="sshdot"></span>
+  </form>
+  <div class="remotedir">
+    <span style="color:var(--dim);font-size:12px">remote dir</span>
+    <input id="remote_dir" spellcheck="false">
+  </div>
+</header>
+
+<nav id="tabs">
+  <button data-tab="run" class="active">Run</button>
+  <button data-tab="tel">Telemetry</button>
+  <button data-tab="files">Files</button>
+  <button data-tab="cfg">Config</button>
+  <button data-tab="thr">Thrusters</button>
+  <button data-tab="wifi">WiFi</button>
+  <button data-tab="set">Settings</button>
+</nav>
+
+<main>
+
+<!-- ================================================== RUN -->
+<section class="tab active" id="tab-run">
+  <div class="grid">
+    <div class="card">
+      <h3>mission runs <span class="hint">inside tmux - survives the ssh drop</span></h3>
+      <div class="row">
+        <button class="primary" onclick="run(TPL.all)">start ALL missions (full auto)</button>
+      </div>
+      <div class="row">
+        <button onclick="run(TPL.qual)">start qualification run (auto)</button>
+        <button onclick="run(TPL.task2)">start task2 run (auto)</button>
+        <button onclick="run(TPL.task3)">start task3 run (auto)</button>
+        <button onclick="run(TPL.task4)">start task4 run (auto)</button>
+      </div>
+      <p class="note">auto runners do everything by themselves: hold the vehicle at
+      the start wall, press the button, let go. Depth is zeroed and the countdown
+      starts on its own - losing the wifi after this changes nothing. Watch it
+      live in the Telemetry tab; the run log streams into the console below.
+      run_all follows [autonomy] order in config.toml and continues to the next
+      task when one aborts (continue_on_abort).</p>
+      <div class="row">
+        <button onclick="run(TPL.qualBackup)">backup qualification run (interactive)</button>
+        <button class="good" onclick="run(TPL.enter)">ENTER (zero depth)</button>
+        <button class="good" onclick="run(TPL.go)">send GO</button>
+      </div>
+      <p class="note">the interactive backup (backup_run_mission.py) still needs
+      ENTER at the surface and GO - only useful with a live ssh session.</p>
+      <div class="row">
+        <button class="warn" onclick="run(TPL.ctrlc)">Ctrl-C run</button>
+        <button class="danger" onclick="run(TPL.killtmux)">kill tmux</button>
+        <button onclick="run(TPL.armed)">is it armed? (tmux capture)</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>mission safety</h3>
+      <div class="row">
+        <button class="danger" onclick="abortRun()">ABORT (touch kill file)</button>
+        <button onclick="run(TPL.rmkill)">remove kill file</button>
+      </div>
+      <div class="row">
+        <button id="bwatch" onclick="watchToggle()">watch log (stream)</button>
+        <button onclick="pullNewestLogs()">pull newest log + csv</button>
+      </div>
+      <p class="note">ABORT writes /tmp/auv_kill - the run stops thrust, force-disarms
+      and refuses to start until u remove the file.</p>
+    </div>
+
+    <div class="card">
+      <h3>system</h3>
+      <div class="row">
+        <button class="warn" onclick="power('reboot')">reboot pi</button>
+        <button class="danger" onclick="power('poweroff')">shutdown pi</button>
+      </div>
+      <p class="note">shutdown drops ur ssh with it. sudo password (Settings tab) is used when set.</p>
+    </div>
+
+    <div class="card">
+      <h3>quick buttons <span class="hint">editable in Settings</span></h3>
+      <div class="row" id="quickbtns"></div>
+    </div>
+
+    <div class="card">
+      <h3>any command <span class="hint">only via allowlisted buttons</span></h3>
+      <div class="row">
+        <span class="hint">Free-form shell commands are gone: /api/run only runs
+        commands configured as buttons (settings tab) or the dashboard's own
+        actions. That is the point - a hijacked page or a CSRF'd browser tab
+        cannot turn into a remote shell on the pi. Need a new command? Add it
+        as a button in the settings tab.</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================== TELEMETRY -->
+<section class="tab" id="tab-tel">
+  <div class="card">
+    <h3>live run status <span class="hint">vehicle broadcasts udp - no ssh needed</span></h3>
+    <div class="row">
+      <label style="color:var(--dim);font-size:12px">udp port</label>
+      <input id="telport" class="narrow" inputmode="numeric">
+      <button id="btel" class="primary" onclick="telToggle()">start listening</button>
+      <span class="dot" id="teldot"></span>
+      <span style="color:var(--dim);font-size:12px">age <span id="telage" style="font-family:var(--mono)">-</span> s</span>
+      <span class="chip" id="statechip">-</span>
+      <span class="chip" id="armedchip" style="color:var(--dim)">disarmed</span>
+    </div>
+    <p class="note" id="reason" style="min-height:18px;font-family:var(--mono)"></p>
+  </div>
+
+  <div class="graphs" style="margin-top:14px">
+    <div class="gbox"><div class="gt">depth (m)</div>
+      <canvas id="gdepth"></canvas></div>
+    <div class="gbox"><div class="gt">heading (deg)</div>
+      <canvas id="gcompass"></canvas></div>
+    <div class="gbox"><div class="gt">depth history (last ~2 min)</div>
+      <canvas id="ghistory"></canvas></div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <h3>values</h3>
+    <div class="kv" id="kvgrid"></div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <h3>state changes</h3>
+    <div id="statelog"></div>
+  </div>
+  <p class="note">try it with no vehicle: <code style="font-family:var(--mono)">python3 tools/telemetry_replay.py</code>
+  on the laptop replays a logged run into this tab.</p>
+</section>
+
+<!-- ================================================== FILES -->
+<section class="tab" id="tab-files">
+  <div class="card">
+    <h3>remote file browser <span class="hint">click a folder to open it, a file to load it</span></h3>
+    <div class="row">
+      <input id="filepath" spellcheck="false" style="font-family:var(--mono)">
+      <button class="primary" onclick="listDir()">list</button>
+      <button onclick="upDir()">up</button>
+    </div>
+    <div class="tblwrap">
+      <table id="filetable"><thead>
+        <tr><th style="width:30px"></th><th>name</th><th>size</th></tr>
+      </thead><tbody id="filebody"></tbody></table>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button onclick="editRemote()">edit selected</button>
+      <button class="good" onclick="saveRemote()">save editor content</button>
+      <button onclick="pullFile()">pull (download)</button>
+      <button class="danger" onclick="deleteRemote()">delete selected</button>
+    </div>
+  </div>
+
+  <div class="grid" style="margin-top:14px">
+    <div class="card">
+      <h3>push to the pi</h3>
+      <div class="row">
+        <input type="file" id="pushfile">
+        <button class="primary" onclick="pushFile()">push file</button>
+      </div>
+      <p class="note">pushes to the path box above (a .bak backup is made first).
+      A whole folder works too:</p>
+      <div class="row">
+        <input type="file" id="pushdir" webkitdirectory multiple>
+        <button class="primary" onclick="pushRepo()">push WHOLE folder</button>
+      </div>
+      <p class="note">uploads every file of the picked folder to remote dir
+      (same-name files get overwritten). File count is asked first.</p>
+    </div>
+
+    <div class="card">
+      <h3>editor</h3>
+      <textarea id="editor" spellcheck="false" style="width:100%;height:300px;
+        font-family:var(--mono);font-size:12px;white-space:pre;resize:vertical"></textarea>
+      <p class="note" id="editorpath">-</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================== CONFIG -->
+<section class="tab" id="tab-cfg">
+  <div class="card">
+    <h3>run file values <span class="hint">only lines u changed get written; a .bak is made first</span></h3>
+    <div class="row">
+      <button onclick="cfgLoad('config.toml')">config.toml</button>
+      <button onclick="cfgLoad('task2.toml')">task2.toml</button>
+      <button onclick="cfgLoad('task3.toml')">task3.toml</button>
+      <input id="cfgpath" spellcheck="false" style="font-family:var(--mono)" placeholder="or any path on the pi">
+      <button class="primary" onclick="cfgLoad(null)">load values</button>
+      <button class="good" onclick="cfgSave()">save changed values</button>
+    </div>
+    <p class="note">depth target, powers, gains, leg times... all editable here, no ssh needed.
+    Invalid values are refused (the file must stay valid toml).</p>
+  </div>
+  <div class="card" style="margin-top:14px">
+    <div id="cfgrows"><p class="note">nothing loaded yet - hit a toml button above.</p></div>
+  </div>
+</section>
+
+<!-- ================================================== THRUSTERS -->
+<section class="tab" id="tab-thr">
+  <div class="card">
+    <h3>motors <span class="hint">N = ardupilot frame numbering; spin = disarmed only, vehicle in water!</span></h3>
+    <div class="tblwrap"><table><thead>
+      <tr><th>motor</th><th>direction</th><th>spin test</th><th>trim (us)</th></tr>
+    </thead><tbody id="motors"></tbody></table></div>
+    <p class="note">direction writes MOT_n_DIRECTION (1 = cw, -1 = ccw); trim = SERVO(n+2)_TRIM.
+    If a thruster pushes the wrong way, flip the direction here instead of rewiring.</p>
+  </div>
+
+  <div class="grid" style="margin-top:14px">
+    <div class="card">
+      <h3>pixhawk params</h3>
+      <div class="row">
+        <button class="primary" onclick="run(TPL.applyStd,300)">apply standard params (thruster outputs + gains)</button>
+        <button onclick="run(TPL.showStd,180)">show wanted vs current (writes nothing)</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>single parameter</h3>
+      <div class="row">
+        <input id="pget" placeholder="PARAM_NAME" spellcheck="false" style="font-family:var(--mono);text-transform:uppercase">
+        <button onclick="paramGet()">read</button>
+      </div>
+      <div class="row">
+        <input id="pname" placeholder="NAME" spellcheck="false" style="font-family:var(--mono);text-transform:uppercase;flex:none;width:130px">
+        <input id="pval" placeholder="value" spellcheck="false" style="font-family:var(--mono)">
+        <button class="warn" onclick="paramSet()">write</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================== WIFI -->
+<section class="tab" id="tab-wifi">
+  <div class="card">
+    <h3>wifi <span class="hint">switching kicks ur ssh off - reconnect ~15 s later</span></h3>
+    <div class="row">
+      <button class="primary" onclick="wifiScan()">scan networks</button>
+      <button onclick="run(TPL.wifiCur)">current connection</button>
+    </div>
+    <div class="tblwrap" style="margin-top:8px">
+      <table id="wifitable"><thead>
+        <tr><th></th><th>ssid</th><th>signal</th><th>security</th></tr>
+      </thead><tbody id="wifibody"><tr><td colspan="4" style="color:var(--dim)">scan first</td></tr></tbody></table>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <input id="wifipw" type="password" placeholder="password (open networks: leave empty)">
+      <button class="warn" id="bwificonnect" onclick="wifiConnect()" disabled>connect to selected</button>
+    </div>
+    <p class="note">the switch runs detached on the pi, so it survives the ssh drop.
+    Needs sudo on many systems - set the sudo password in Settings first.</p>
+  </div>
+</section>
+
+<!-- ================================================== SETTINGS -->
+<section class="tab" id="tab-set">
+  <div class="grid">
+    <div class="card">
+      <h3>connection &amp; paths</h3>
+      <div class="row"><label style="width:150px;color:var(--dim)">python on pi</label>
+        <input id="set_py" spellcheck="false" style="flex:1;font-family:var(--mono)"></div>
+      <div class="row"><label style="width:150px;color:var(--dim)">pixhawk url</label>
+        <input id="set_url" spellcheck="false" style="flex:1;font-family:var(--mono)"></div>
+      <div class="row"><label style="width:150px;color:var(--dim)">wifi interface</label>
+        <input id="set_wif" spellcheck="false" style="flex:1;font-family:var(--mono)"></div>
+      <div class="row"><label style="width:150px;color:var(--dim)">ssh key file<br><span style="font-size:10px">(instead of password)</span></label>
+        <input id="set_key" spellcheck="false" style="flex:1;font-family:var(--mono)"></div>
+      <div class="row"><label style="width:150px;color:var(--dim)">sudo password<br><span style="font-size:10px">(reboot / wifi)</span></label>
+        <input id="set_sudo" type="password" style="flex:1"></div>
+      <div class="row"><label style="width:150px;color:var(--dim)">telemetry udp port</label>
+        <input id="set_telport" class="narrow" inputmode="numeric"></div>
+      <div class="row">
+        <button class="primary" onclick="saveSettings()">save settings</button>
+      </div>
+      <p class="note">saved to ground_station_settings.json next to the scripts.
+      Passwords (pi + sudo) are NOT saved - u type them once per session.
+      The pi password lives in the Connect form up top.</p>
+    </div>
+
+    <div class="card">
+      <h3>quick buttons <span class="hint">json list: label + cmd, {DIR} {PY} {URL} {WIFI_IF} get swapped in</span></h3>
+      <textarea id="btnjson" spellcheck="false" style="width:100%;height:330px;
+        font-family:var(--mono);font-size:12px;white-space:pre;resize:vertical"></textarea>
+      <div class="row">
+        <button class="primary" onclick="saveSettings()">save settings + reload buttons</button>
+        <button onclick="resetButtons()">reset buttons to default</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<div id="consolewrap">
+  <div id="consolebar">
+    <span>console</span>
+    <span class="grow"></span>
+    <button class="small" onclick="clearConsole()">clear</button>
+    <button class="small" id="cshrink" onclick="toggleConsole()">shrink</button>
+  </div>
+  <pre id="console"></pre>
+</div>
+
+<script>
+"use strict";
+/* ============================== helpers ============================== */
+const $ = id => document.getElementById(id);
+const esc = s => { const d = document.createElement("div"); d.textContent = s; return d.innerHTML; };
+const api = async (path, body) => {
+  const r = await fetch(path, body === undefined ? {method:"GET"} :
+        {method:"POST", headers:{"Content-Type":"application/json",
+                                 "X-CSRF-Token": window.GS_CSRF || ""},
+         body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({ok:false, error:"bad response ("+r.status+")"}));
+  if (!r.ok && j.error === undefined) j.error = "http " + r.status;
+  return j;
+};
+const run = async (cmd, timeout, sudo, cd, label) => {
+  const j = await api("/api/run", {cmd, label, timeout: timeout || 60, sudo: !!sudo, cd: cd !== false});
+  if (!j.ok) say("[run] " + (j.error || "failed"), "err");
+  else if (!wsOpen()) say(j.output || "", "info");   // ws down: still show the output
+  return j;
+};
+
+/* console panel ------------------------------------------------------- */
+const conEl = () => $("console");
+let conTall = true;
+function say(text, tag) {
+  if (!text) return;
+  const el = conEl();
+  const stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
+  const line = document.createElement("div");
+  line.className = tag || "info";
+  line.textContent = text;                    // textContent = safe, no html injection
+  el.appendChild(line);
+  while (el.childNodes.length > 800) el.removeChild(el.firstChild);
+  if (stick) el.scrollTop = el.scrollHeight;
+}
+function clearConsole(){ conEl().innerHTML = ""; }
+function toggleConsole(){
+  conTall = !conTall;
+  conEl().style.height = conTall ? "170px" : "38px";
+  $("cshrink").textContent = conTall ? "shrink" : "grow";
+}
+
+/* ============================== websocket ============================ */
+let ws = null, wsTimer = null;
+const wsOpen = () => ws && ws.readyState === 1;
+function wsConnect() {
+  ws = new WebSocket((location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + "/ws");
+  ws.onopen = () => setDot("sshdot", null);
+  ws.onmessage = ev => {
+    let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+    if (m.kind === "hello") {
+      applySettings(m.settings);
+      m.status && applyStatus(m.status);
+      (m.console || []).forEach(c => say(c.text, c.tag));
+    } else if (m.kind === "console") say(m.text, m.tag);
+    else if (m.kind === "tel") onTel(m.packet);
+    else if (m.kind === "status") applyStatus(m);
+  };
+  ws.onclose = () => { wsTimer = setTimeout(wsConnect, 2000); };
+}
+function setDot(id, cls) { $(id).className = "dot" + (cls ? " " + cls : ""); }
+
+/* ============================== status =============================== */
+let ST = {settings: null, wifiSel: -1, cfgRows: [], cfgPath: "", editPath: "",
+          fileDir: "", telOn: false, lastState: null, hist: [], lastTelT: 0, watchOn: false};
+
+function applyStatus(s) {
+  setDot("sshdot", s.ssh ? "on" : null);
+  setDot("teldot", s.tel ? "on" : null);
+  if (ST.telOn !== s.tel) {
+    ST.telOn = s.tel;
+    $("btel").textContent = s.tel ? "stop listening" : "start listening";
+  }
+}
+function applySettings(st) {
+  if (!st) return;
+  ST.settings = st;
+  if (!$("host").value) $("host").value = st.host || "";
+  $("port").value = st.port || 22;
+  if (!$("user").value) $("user").value = st.user || "pi";
+  $("remote_dir").value = st.remote_dir || "";
+  $("telport").value = st.telemetry_port || 14555;
+  $("set_py").value = st.python || "";
+  $("set_url").value = st.pixhawk_url || "";
+  $("set_wif").value = st.wifi_if || "";
+  $("set_key").value = st.keyfile || "";
+  $("set_telport").value = st.telemetry_port || 14555;
+  if (!$("btnjson").value) $("btnjson").value = JSON.stringify(st.buttons || [], null, 1);
+  renderQuick();
+}
+
+/* ============================== tabs ================================= */
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("active", x === b));
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x.id === "tab-" + b.dataset.tab));
+  if (b.dataset.tab === "tel") requestAnimationFrame(drawTel);
+});
+
+/* ============================== connect ============================== */
+async function doConnect(ev) {
+  if (ev) ev.preventDefault();
+  const body = {host: $("host").value.trim(), port: +$("port").value || 22,
+                user: $("user").value.trim(), password: $("pass").value,
+                remote_dir: $("remote_dir").value.trim()};
+  ST.settings = Object.assign(ST.settings || {}, {
+    host: body.host, port: body.port, user: body.user, remote_dir: body.remote_dir});
+  setDot("sshdot", "wait");
+  const j = await api("/api/connect", body);
+  if (!j.ok) { say("[connect] " + (j.error || "failed"), "err"); setDot("sshdot", null); }
+  $("pass").value = "";                        // never linger in the dom
+  return false;
+}
+async function doDisconnect() { await api("/api/disconnect", {}); }
+
+/* ============================== run tab ============================== */
+const TPL = {
+  all:    'tmux kill-session -t run 2>/dev/null; tmux new-session -d -s run "cd {DIR} && {PY} run_all.py"',
+  qual:   'tmux kill-session -t run 2>/dev/null; tmux new-session -d -s run "cd {DIR} && {PY} run_mission.py --auto"',
+  task2:  'tmux kill-session -t run 2>/dev/null; tmux new-session -d -s run "cd {DIR} && {PY} run_task2.py --auto"',
+  task3:  'tmux kill-session -t run 2>/dev/null; tmux new-session -d -s run "cd {DIR} && {PY} run_task3.py --auto"',
+  task4:  'tmux kill-session -t run 2>/dev/null; tmux new-session -d -s run "cd {DIR} && {PY} run_task4.py --auto"',
+  qualBackup: 'tmux kill-session -t run 2>/dev/null; tmux new-session -d -s run "cd {DIR} && {PY} backup_run_mission.py"',
+  enter:  "tmux send-keys -t run Enter",
+  go:     "tmux send-keys -t run -l GO; tmux send-keys -t run Enter",
+  ctrlc:  "tmux send-keys -t run C-c",
+  killtmux: "tmux kill-session -t run 2>/dev/null; pkill -f run_all.py 2>/dev/null; pkill -f run_mission.py 2>/dev/null; pkill -f run_task2.py 2>/dev/null; pkill -f run_task3.py 2>/dev/null; pkill -f run_task4.py 2>/dev/null; true",
+  armed:  "tmux capture-pane -t run -p | tail -15",
+  rmkill: "rm -f /tmp/auv_kill",
+  applyStd: "{PY} tools/set_pixhawk_params.py --apply",
+  showStd:  "{PY} tools/set_pixhawk_params.py",
+  wifiCur:  "nmcli -t -f NAME,DEVICE,TYPE con show --active",
+};
+function renderQuick() {
+  const box = $("quickbtns"); box.innerHTML = "";
+  (ST.settings && ST.settings.buttons || []).forEach(b => {
+    const el = document.createElement("button");
+    el.textContent = b.label;
+    el.onclick = () => run(b.cmd, b.timeout, false, true, b.label);
+    box.appendChild(el);
+  });
+}
+
+async function abortRun() {
+  if (!confirm("ABORT: touch the kill file and stop the run?")) return;
+  run("touch /tmp/auv_kill");
+}
+async function power(action) {
+  const what = action === "reboot" ? "reboot the pi now?" :
+    "power off the pi now? ur ssh dies with it.";
+  if (!confirm(what)) return;
+  await api("/api/power", {action});
+}
+async function watchToggle() {
+  if (ST.watchOn) { await api("/api/watch/stop", {}); ST.watchOn = false;
+    $("bwatch").textContent = "watch log (stream)"; return; }
+  const j = await api("/api/watch/start", {});
+  if (j.ok) { ST.watchOn = true; $("bwatch").textContent = "stop watching"; }
+  else say("[watch] " + (j.error || "failed"), "err");
+}
+async function pullNewestLogs() {
+  const j = await run("ls -1t {DIR}/logs/*.log {DIR}/logs/*.csv 2>/dev/null | head -4", 20, false, false);
+  const paths = (j.output || "").replace(/^.*\(exit \d+\)\s*/s, "").trim().split("\n").filter(p => p.trim());
+  if (!j.ok || !paths.length) { say("no logs to pull yet.", "err"); return; }
+  paths.forEach((p, i) => setTimeout(() => {
+    const a = document.createElement("a");
+    a.href = "/api/files/pull?path=" + encodeURIComponent(p.trim());
+    a.download = ""; document.body.appendChild(a); a.click(); a.remove();
+  }, i * 600));
+}
+
+/* ============================== telemetry ============================ */
+const KV = ["mode","depth","depth_sp","depth_target","bar30_depth","heading","heading_sp",
+            "fwd","vert","yaw","roll","pitch","dropped"];
+function buildKv() {
+  $("kvgrid").innerHTML = KV.map(k =>
+    `<div class="cell"><div class="k">${k.replace(/_/g," ")}</div><div class="v" id="kv_${k}">-</div></div>`).join("");
+}
+buildKv();
+function onTel(p) {
+  ST.lastTelT = performance.now();
+  $("statechip").textContent = p.state ?? "-";
+  $("statechip").className = "chip " + (String(p.state).startsWith("ABORT") ? "abort" : "run");
+  const armed = !!p.armed;
+  $("armedchip").textContent = armed ? "ARMED" : "disarmed";
+  $("armedchip").style.color = armed ? "var(--warn)" : "var(--ok)";
+  $("reason").textContent = p.reason ? "reason: " + p.reason : "";
+  KV.forEach(k => {
+    let v = p[k];
+    $("kv_" + k).textContent = (v === null || v === undefined) ? "-" :
+      (typeof v === "number" ? (Math.round(v * 1000) / 1000) : v);
+  });
+  if (p.state !== ST.lastState) {
+    ST.lastState = p.state;
+    const row = document.createElement("div");
+    if (p.state === "ABORT") row.className = "ab";
+    row.textContent = `[${(typeof p.t === "number" ? p.t.toFixed(1) : "-").padStart(6)}s] ${p.state}`;
+    const log = $("statelog");
+    log.insertBefore(row, log.firstChild);
+    while (log.childNodes.length > 200) log.removeChild(log.lastChild);
+  }
+  ST.lastPkt = p;
+  ST.hist.push({w: performance.now(), d: p.depth, sp: p.depth_sp, tg: p.depth_target});
+  while (ST.hist.length && performance.now() - ST.hist[0].w > 125000) ST.hist.shift();
+  drawTel();
+}
+setInterval(() => {
+  const age = ST.lastTelT ? (performance.now() - ST.lastTelT) / 1000 : null;
+  $("telage").textContent = age === null ? "-" : age.toFixed(1);
+  if (ST.telOn && ST.lastTelT && age > 4) setDot("teldot", "wait");
+  else if (ST.telOn) setDot("teldot", "on");
+}, 500);
+
+async function telToggle() {
+  if (ST.telOn) { await api("/api/tel/stop", {}); return; }
+  const j = await api("/api/tel/start", {port: +$("telport").value || 14555});
+  if (!j.ok) say("[telemetry] " + (j.error || "failed"), "err");
+}
+
+/* graphs (pure canvas, no libs) --------------------------------------- */
+function fitCanvas(c) {
+  const dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight || 150;
+  if (c.width !== w * dpr || c.height !== h * dpr) { c.width = w * dpr; c.height = h * dpr; }
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  return [g, w, h];
+}
+function drawGauge() {
+  const c = $("gdepth"); if (!c.clientWidth) return;
+  const [g, w, h] = fitCanvas(c);
+  const d = ST.hist.length ? ST.hist[ST.hist.length - 1] : null;
+  const sp = d && d.sp != null ? d.sp : null, tg = d && d.tg != null ? d.tg : null;
+  const depth = d && d.d != null ? d.d : 0;
+  const maxD = Math.max(0.8, (tg || 0) * 1.35, (sp || 0) * 1.35, depth * 1.15) || 1;
+  const x0 = 46, x1 = w - 46, y0 = 12, y1 = h - 22, H = y1 - y0;
+  g.strokeStyle = "#22304c"; g.fillStyle = "#8aa0bf"; g.font = "10px monospace";
+  const m = depth === null || isNaN(depth) ? 0 : Math.min(depth, maxD);
+  g.fillStyle = "#0d3328"; g.fillRect(x0, y0, x1 - x0, H * (m / maxD));
+  g.strokeStyle = "#31446b"; g.strokeRect(x0, y0, x1 - x0, H);
+  g.fillStyle = "#8aa0bf"; g.textAlign = "right";
+  for (let i = 0; i <= 4; i++) {
+    const y = y0 + H * i / 4, v = maxD * i / 4;
+    g.fillText(v.toFixed(2), x0 - 5, y + 3);
+    g.strokeStyle = "#1a2740"; g.beginPath(); g.moveTo(x0, y); g.lineTo(x1, y); g.stroke();
+  }
+  const mark = (v, color, label) => {
+    if (v == null || isNaN(v) || v > maxD) return;
+    const y = y0 + H * (v / maxD);
+    g.strokeStyle = color; g.beginPath(); g.moveTo(x0 - 8, y); g.lineTo(x1 + 8, y); g.stroke();
+    g.fillStyle = color; g.textAlign = "left"; g.fillText(label, x1 + 10, y + 3);
+  };
+  mark(sp, "#f59e0b", "sp");
+  mark(tg, "#38bdf8", "target");
+  g.fillStyle = "#dbe6f4"; g.textAlign = "center";
+  g.fillText((depth == null || isNaN(depth) ? "-" : depth.toFixed(3)) + " m", (x0 + x1) / 2, h - 6);
+}
+function drawCompass() {
+  const c = $("gcompass"); if (!c.clientWidth) return;
+  const [g, w, h] = fitCanvas(c);
+  const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 16;
+  const last = ST.lastPkt;
+  const hd = last && last.heading != null ? last.heading : null;
+  const sp = last && last.heading_sp != null ? last.heading_sp : null;
+  g.strokeStyle = "#31446b"; g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.stroke();
+  g.fillStyle = "#8aa0bf"; g.font = "10px monospace"; g.textAlign = "center";
+  for (let a = 0; a < 360; a += 30) {
+    const r1 = R, r2 = R - (a % 90 === 0 ? 9 : 5), rad = (a - 90) * Math.PI / 180;
+    g.beginPath();
+    g.moveTo(cx + r1 * Math.cos(rad), cy + r1 * Math.sin(rad));
+    g.lineTo(cx + r2 * Math.cos(rad), cy + r2 * Math.sin(rad));
+    g.stroke();
+    if (a % 90 === 0) g.fillText(String(a), cx + (R + 10) * Math.cos(rad), cy + (R + 10) * Math.sin(rad) + 3);
+  }
+  const mark = (deg, color, wdt) => {
+    if (deg == null || isNaN(deg)) return;
+    const rad = (deg - 90) * Math.PI / 180;
+    g.strokeStyle = color; g.lineWidth = wdt;
+    g.beginPath(); g.moveTo(cx, cy);
+    g.lineTo(cx + (R - 4) * Math.cos(rad), cy + (R - 4) * Math.sin(rad));
+    g.stroke(); g.lineWidth = 1;
+  };
+  mark(sp, "#f59e0b", 2);
+  mark(hd, "#38bdf8", 2.5);
+  g.fillStyle = "#dbe6f4"; g.font = "12px monospace";
+  g.fillText(hd == null ? "-" : hd.toFixed(1) + "°", cx, cy + 18);
+}
+function drawHistory() {
+  const c = $("ghistory"); if (!c.clientWidth) return;
+  const [g, w, h] = fitCanvas(c);
+  const y0 = 10, y1 = h - 18, H = y1 - y0;
+  const pts = ST.hist;
+  let maxD = 0.8;
+  pts.forEach(p => { [p.d, p.sp, p.tg].forEach(v => { if (v != null && !isNaN(v) && v > maxD) maxD = v; }); });
+  maxD *= 1.12;
+  g.strokeStyle = "#1a2740"; g.fillStyle = "#8aa0bf"; g.font = "10px monospace"; g.textAlign = "right";
+  for (let i = 0; i <= 3; i++) {
+    const y = y0 + H * i / 3;
+    g.fillText((maxD * (1 - i / 3)).toFixed(2), 38, y + 3);
+    g.beginPath(); g.moveTo(44, y); g.lineTo(w - 4, y); g.stroke();
+  }
+  const x = i => 44 + (w - 48) * (i / Math.max(pts.length - 1, 1));
+  const y = v => y0 + H * (1 - Math.min(Math.max(v / maxD, 0), 1));
+  const line = (get, color) => {
+    g.strokeStyle = color; g.beginPath(); let started = false;
+    pts.forEach((p, i) => {
+      const v = get(p);
+      if (v == null || isNaN(v)) { started = false; return; }
+      if (!started) { g.moveTo(x(i), y(v)); started = true; } else g.lineTo(x(i), y(v));
+    });
+    g.stroke();
+  };
+  line(p => p.tg, "#1d5f8f");
+  line(p => p.sp, "#f59e0b");
+  line(p => p.d, "#38bdf8");
+  g.fillStyle = "#38bdf8"; g.textAlign = "left";
+  g.fillText("depth", 46, h - 4);
+  g.fillStyle = "#f59e0b"; g.fillText("setpoint", 96, h - 4);
+  g.fillStyle = "#1d5f8f"; g.fillText("target", 158, h - 4);
+}
+function drawTel() {
+  drawGauge(); drawCompass(); drawHistory();
+}
+window.addEventListener("resize", () => document.getElementById("tab-tel").classList.contains("active") && drawTel());
+
+/* ============================== files ================================ */
+function fmtSize(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : n > 1024 ? (n / 1024).toFixed(1) + " KB" : n + " B"; }
+async function listDir(path) {
+  const p = path !== undefined ? path : $("filepath").value.trim() || ST.settings.remote_dir;
+  const j = await api("/api/files/list", {path: p});
+  if (!j.ok) { say("[files] " + (j.error || "failed"), "err"); return; }
+  $("filepath").value = j.path;
+  ST.fileDir = j.path;
+  const tb = $("filebody"); tb.innerHTML = "";
+  (j.entries || []).forEach(e => {
+    const tr = document.createElement("tr");
+    tr.className = "click";
+    tr.innerHTML = `<td>${e.dir ? "&#128193;" : "&#128196;"}</td>
+      <td>${esc(e.name)}</td><td style="color:var(--dim)">${e.dir ? "" : fmtSize(e.size || 0)}</td>`;
+    tr.onclick = () => {
+      const full = j.path.replace(/\/$/, "") + "/" + e.name;
+      if (e.dir) listDir(full);
+      else { $("filepath").value = full; ST.editPath = full; $("editorpath").textContent = full; }
+    };
+    tb.appendChild(tr);
+  });
+  if (!(j.entries || []).length) tb.innerHTML = '<tr><td colspan="3" style="color:var(--dim)">(empty)</td></tr>';
+}
+function upDir() {
+  const p = ($("filepath").value || ST.fileDir).replace(/\/$/, "").split("/");
+  p.pop();
+  listDir(p.join("/") || "/");
+}
+async function editRemote() {
+  const p = $("filepath").value.trim() || ST.editPath;
+  if (!p) { say("[files] pick a file first (click its row)", "err"); return; }
+  const j = await api("/api/files/read", {path: p});
+  if (!j.ok) { say("[files] " + (j.error || "read failed"), "err"); return; }
+  $("editor").value = j.text;
+  ST.editPath = p;
+  $("editorpath").textContent = "editing " + p;
+}
+async function saveRemote() {
+  if (!ST.editPath) { say("[files] nothing selected to save. click a file row, then edit.", "err"); return; }
+  const j = await api("/api/files/write", {path: ST.editPath, text: $("editor").value});
+  if (!j.ok) say("[files] " + (j.error || "save failed"), "err");
+}
+async function pullFile() {
+  const p = $("filepath").value.trim() || ST.editPath;
+  if (!p) { say("[files] pick a file first", "err"); return; }
+  const a = document.createElement("a");
+  a.href = "/api/files/pull?path=" + encodeURIComponent(p);
+  a.download = ""; document.body.appendChild(a); a.click(); a.remove();
+}
+async function deleteRemote() {
+  const p = $("filepath").value.trim() || ST.editPath;
+  if (!p || p === "/") { say("[files] no file selected", "err"); return; }
+  if (!confirm("rm " + p + " ?")) return;
+  const j = await api("/api/files/delete", {path: p});
+  if (!j.ok) say("[files] " + (j.error || "delete failed"), "err");
+  else listDir(ST.fileDir);
+}
+async function pushFile() {
+  const f = $("pushfile").files[0];
+  if (!f) { say("[files] pick a file first", "err"); return; }
+  let target = $("filepath").value.trim() || ST.settings.remote_dir + "/" + f.name;
+  if (target.endsWith("/")) target += f.name;
+  if (ST.fileDir && !$("filepath").value.trim()) target = ST.fileDir + "/" + f.name;
+  if (!confirm("push " + f.name + " -> " + target + " ?")) return;
+  const fd = new FormData();
+  fd.append("path", target);
+  fd.append("file", f, f.name);
+  const r = await fetch("/api/files/push", {method: "POST", body: fd});
+  const j = await r.json().catch(() => ({ok: false}));
+  if (!j.ok) say("[push] " + (j.error || "failed"), "err");
+  $("pushfile").value = "";
+}
+async function pushRepo() {
+  const files = [...$("pushdir").files];
+  if (!files.length) { say("[files] pick a folder first", "err"); return; }
+  if (!confirm(`upload ${files.length} file(s) to ${ST.settings.remote_dir}?\nsame-name files on the pi get overwritten.`)) return;
+  const fd = new FormData();
+  files.forEach(f => {
+    let rel = (f.webkitRelativePath || f.name).split("/").slice(1).join("/") || f.name;
+    fd.append(rel, f, f.name);
+  });
+  const r = await fetch("/api/files/push", {method: "POST", body: fd});
+  const j = await r.json().catch(() => ({ok: false}));
+  if (!j.ok) say("[push repo] " + (j.error || "failed"), "err");
+  $("pushdir").value = "";
+}
+
+/* ============================== config =============================== */
+async function cfgLoad(name) {
+  const path = name ? ST.settings.remote_dir.replace(/\/$/, "") + "/" + name : $("cfgpath").value.trim();
+  if (!path) { say("[config] type a path or hit a toml button", "err"); return; }
+  const j = await api("/api/config/load", {path});
+  if (!j.ok) { say("[config] " + (j.error || "load failed"), "err"); return; }
+  $("cfgpath").value = j.path;
+  ST.cfgPath = j.path;
+  ST.cfgRows = j.rows.map(r => ({sec: r.sec, key: r.key, orig: r.orig !== undefined ? r.orig : r.val, val: r.val}));
+  const box = $("cfgrows"); box.innerHTML = "";
+  ST.cfgRows.forEach((r, i) => {
+    const row = document.createElement("div");
+    row.className = "cfgrow";
+    row.innerHTML = `<label title="${esc(r.sec ? r.sec + "." : "") + esc(r.key)}">${esc(r.sec ? r.sec + "." : "") + esc(r.key)}</label>`;
+    const inp = document.createElement("input");
+    inp.value = r.val; inp.spellcheck = false;
+    inp.oninput = () => {
+      r.val = inp.value;
+      row.classList.toggle("changed", r.val !== r.orig);
+    };
+    row.appendChild(inp);
+    box.appendChild(row);
+  });
+}
+async function cfgSave() {
+  if (!ST.cfgPath) { say("[config] nothing loaded", "err"); return; }
+  const j = await api("/api/config/save", {path: ST.cfgPath,
+    rows: ST.cfgRows.map(r => ({sec: r.sec, key: r.key, orig: r.orig, val: r.val}))});
+  if (!j.ok) {
+    if (j.errors) say("[config] fix these first:\n" + j.errors.join("\n"), "err");
+    else say("[config] " + (j.error || "save failed"), "err");
+    return;
+  }
+  cfgLoad(null);          // reload fresh (shows the saved values)
+}
+
+/* ============================== thrusters ============================ */
+(function buildMotors() {
+  const tb = $("motors");
+  for (let n = 1; n <= 8; n++) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>motor ${n}</td>
+      <td><button class="small" onclick="setDirection(${n}, 1)">cw</button>
+          <button class="small" onclick="setDirection(${n}, -1)">ccw</button></td>
+      <td><button class="small warn" onclick="spinMotor(${n})">spin 15% 3s</button></td>
+      <td><input class="narrow trim" id="trim${n}" value="1500" inputmode="numeric" style="width:70px">
+          <button class="small" onclick="setTrim(${n})">set trim</button></td>`;
+    tb.appendChild(tr);
+  }
+})();
+// the thruster tab goes through dedicated endpoints now: /api/run is an
+// allowlist (buttons + the dashboard's own commands) and dynamic strings
+// built from inputs never touch it.
+async function setDirection(n, d) {
+  if (!confirm(`set MOT_${n}_DIRECTION = ${d} on the pixhawk?`)) return;
+  const j = await api("/api/param/set", {name: `MOT_${n}_DIRECTION`, value: String(d)});
+  if (!j.ok) say("[thruster] " + (j.error || "failed"), "err");
+}
+async function spinMotor(n) {
+  if (!confirm(`spin motor ${n} at 15% for 3 s? clear of the propellers!`)) return;
+  const j = await api("/api/thruster/test", {motor: n});
+  if (!j.ok) say("[thruster] " + (j.error || "failed"), "err");
+}
+async function setTrim(n) {
+  const v = ($("trim" + n).value || "").trim();
+  if (!/^-?\d+$/.test(v)) { say("[thruster] trim must be a number (us)", "err"); return; }
+  if (!confirm(`set SERVO${n + 2}_TRIM = ${v} on the pixhawk?`)) return;
+  const j = await api("/api/param/set", {name: `SERVO${n + 2}_TRIM`, value: v});
+  if (!j.ok) say("[thruster] " + (j.error || "failed"), "err");
+}
+async function paramGet() {
+  const n = $("pget").value.trim().toUpperCase();
+  if (n) { const j = await api("/api/param/get", {name: n});
+           if (!j.ok) say("[param] " + (j.error || "failed"), "err"); }
+}
+async function paramSet() {
+  const n = $("pname").value.trim().toUpperCase(), v = $("pval").value.trim();
+  if (!n || !v) { say("[param] type NAME and value", "err"); return; }
+  if (!confirm(`write ${n}=${v} to the pixhawk now?`)) return;
+  const j = await api("/api/param/set", {name: n, value: v});
+  if (!j.ok) say("[param] " + (j.error || "failed"), "err");
+}
+
+/* ============================== wifi ================================= */
+async function wifiScan() {
+  const j = await api("/api/wifi/scan", {});
+  if (!j.ok) { say("[wifi] " + (j.error || "scan failed"), "err"); return; }
+  const tb = $("wifibody"); tb.innerHTML = "";
+  (j.nets || []).forEach((n, i) => {
+    const tr = document.createElement("tr");
+    tr.className = "click";
+    tr.innerHTML = `<td>${n.in_use ? "&#9733;" : ""}</td><td>${esc(n.ssid)}</td>
+      <td>${esc(n.signal)}</td><td style="color:var(--dim)">${esc(n.security)}</td>`;
+    tr.onclick = () => {
+      document.querySelectorAll("#wifibody tr").forEach(x => x.classList.remove("sel"));
+      tr.classList.add("sel");
+      ST.wifiSel = i;
+      $("bwificonnect").disabled = false;
+    };
+    tb.appendChild(tr);
+  });
+  if (!(j.nets || []).length) tb.innerHTML = '<tr><td colspan="4" style="color:var(--dim)">no networks (or nmcli missing)</td></tr>';
+}
+async function wifiConnect() {
+  if (ST.wifiSel < 0) return;
+  const net = ($("wifibody").rows[ST.wifiSel] || {}).cells;
+  const ssid = net && net[1] ? net[1].textContent : "";
+  if (!ssid) return;
+  if (!confirm(`connect the pi to "${ssid}"?\nur ssh will drop - reconnect ~15 s later.`)) return;
+  await api("/api/wifi/connect", {ssid, password: $("wifipw").value});
+  $("wifipw").value = "";
+}
+
+/* ============================== settings ============================= */
+async function saveSettings() {
+  let btns;
+  try { btns = JSON.parse($("btnjson").value); }
+  catch (e) { alert("buttons json broken, not saved: " + e.message); return; }
+  if (!Array.isArray(btns)) { alert("buttons json must be a list of {label, cmd, timeout}"); return; }
+  const j = await api("/api/settings", {
+    python: $("set_py").value.trim(), pixhawk_url: $("set_url").value.trim(),
+    wifi_if: $("set_wif").value.trim(), keyfile: $("set_key").value.trim(),
+    sudo_password: $("set_sudo").value, telemetry_port: +$("set_telport").value || 14555,
+    buttons: btns});
+  if (!j.ok) { alert("save failed: " + (j.error || "?")); return; }
+  $("set_sudo").value = "";
+  applySettings(j.settings);
+  say("settings saved.");
+}
+function resetButtons() {
+  const d = (ST.settings && ST.settings.default_buttons) || [];
+  $("btnjson").value = JSON.stringify(d, null, 1);
+  ST.settings.buttons = d.map(b => Object.assign({}, b));
+  renderQuick();
+}
+
+/* ============================== boot ================================= */
+wsConnect();
+api("/api/settings").then(j => j.ok && applySettings(j.settings));
+</script>
+</body>
+</html>

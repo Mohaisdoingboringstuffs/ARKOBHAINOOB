@@ -1,0 +1,81 @@
+# SAUVC 2027 Task 3 skeleton (return to start): same vehicle config as
+# config.toml plus [task3]. EXPERIMENTAL - everything here is dead reckoned;
+# tune the legs in the pool exactly like the qualification legs. The PIDs are
+# the ones you tuned for the qualification run, they carry over.
+
+[link]
+# same pixhawk serial as the other runs, change if you use a stable /dev/serial/by-id path
+url = "/dev/ttyACM0"
+baud = 115200
+pressure_msg = "auto"
+source_system = 255
+source_component = 191
+
+[depth]
+source = "i2c"
+i2c_bus = 1
+bar30_model = "auto"
+mode = "companion"
+water_density = 997.0          # change to ~1025 if you ever run in sea water
+target_m = 1.2                 # not used by task3 legs directly, kept for validate
+descent_rate_mps = 0.15
+tolerance_m = 0.07
+settle_s = 2.0
+kp = 1.6
+ki = 0.25
+kd = 0.9
+i_limit = 0.3
+max_out = 0.6
+hover_bias = 0.0               # change: same value you tuned in the pool
+
+[heading]
+mode = "companion"
+kp = 0.012
+ki = 0.003
+kd = 0.004
+rate_ff = 0.015
+i_limit = 0.15
+max_out = 0.5
+tolerance_deg = 5.0
+
+[safety]
+kill_file = "/tmp/auv_kill"
+sensor_timeout_s = 1.0
+heartbeat_timeout_s = 3.0
+max_depth_m = 1.9              # change: your pool floor depth minus ~0.1
+max_tilt_deg = 45.0
+arm_timeout_s = 5.0
+loop_hz = 20.0
+
+[task3]
+# rulebook flow: leave the target zone, come back, find the dropped ball,
+# pick it up and HOLD it until the attempt ends. leg1/leg2 are the timed
+# fallback for the return when no perception source is attached.
+leave_depth_m = 1.2            # change: depth held while leaving + returning
+leave1_s = 6.0                 # change: extra backing-out time to clear the zone
+leave1_power = -0.4
+leave2_s = 6.0
+leg1_s = 14.0                  # change: fwd time for the last part (gate -> zone)
+leg1_power = 0.5
+leg2_s = 20.0                  # change: fwd time for the first part (approach -> gate)
+leg2_power = 0.5
+turn_deg = 0.0                 # after a task-2 retreat the vehicle is already
+                               # FACING the zone it backed out of, so the
+                               # default turns nothing; set 180 only if you
+                               # deploy it facing away from the zone
+turn_direction = "cw"          # change: whatever faces the target zone again
+turn_rate_dps = 30.0
+turn_settle_s = 1.0
+turn_timeout_s = 20.0
+reacquire_timeout_s = 40.0
+approach_timeout_s = 30.0
+grasp_retries = 3
+hold_s = 30.0                  # rulebook: hold the ball until the attempt ends
+mission_timeout_s = 180.0
+
+[telemetry]
+# live run status for the ground station's telemetry tab (see config.toml)
+enabled = true
+host = "255.255.255.255"
+port = 14555
+hz = 5.0

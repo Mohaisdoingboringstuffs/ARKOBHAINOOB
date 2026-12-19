@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Run output (telemetry CSVs and logs written on the vehicle)
+logs/
+*.tlog
+*.bin
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Local overrides and secrets: never commit
+config.local.toml
+.env
+
+# Ground station: settings hold wifi names and paths, not secrets, but they
+# are machine specific and saved on every "save settings"
+ground_station/ground_station_settings.json
+
+# ground station: login token + pinned ssh host keys are machine specific
+.gs_token
+known_hosts
